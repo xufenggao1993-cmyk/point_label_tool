@@ -45,27 +45,6 @@ def test_line_fit():
     assert len(inliers) > 350
 
 
-def test_candidate_iterative_keep_delete_and_restore():
-    xyz = np.column_stack((
-        np.arange(100, dtype=np.float64) * 0.01,
-        np.zeros(100),
-        np.ones(100),
-    ))
-    store = CandidateStore("test_iterative", xyz)
-    candidate = store.fit(np.arange(100), "line", tolerance=0.01)
-    original = set(candidate.original_inlier_point_ids)
-
-    store.keep_only(candidate, np.arange(20, 40))
-    assert candidate.inlier_point_ids == set(np.arange(20, 40))
-
-    store.delete(candidate, np.arange(30, 35))
-    assert candidate.inlier_point_ids == set(np.arange(20, 30)).union(np.arange(35, 40))
-
-    store.restore_original(candidate)
-    assert candidate.inlier_point_ids == original
-    assert not candidate.deleted_point_ids
-
-
 def test_candidate_edit_and_save():
     rng = np.random.default_rng(9)
     xyz = rng.normal(0.0, 0.002, size=(1000, 3))
@@ -78,14 +57,6 @@ def test_candidate_edit_and_save():
     store.supplement(candidate, np.arange(800, 900), tolerance=0.01)
     assert 100 not in candidate.inlier_point_ids
     assert len(candidate.inlier_point_ids) >= 900
-    store.set_effective_bounds(candidate, {
-        "x_min": -1.0,
-        "x_max": 1.0,
-        "y_min": -1.0,
-        "y_max": 1.0,
-        "z_min": 1.99,
-        "z_max": 2.01,
-    })
     store.set_label(candidate, "ceiling", 1, 7)
     store.confirm(candidate)
 

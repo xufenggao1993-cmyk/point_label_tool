@@ -156,11 +156,6 @@ class Candidate:
     label_name: str = "unlabeled"
     label_id: int = -1
     instance_id: int = -1
-    effective_bounds: dict = field(default_factory=dict)
-    effective_point_ids: set = field(default_factory=set)
-    original_inlier_point_ids: set = field(default_factory=set)
-    kept_point_ids: set = field(default_factory=set)
-    removed_point_ids: set = field(default_factory=set)
 
 
 class CandidateStore:
@@ -204,53 +199,20 @@ class CandidateStore:
             }
 
         inlier_set = set(int(i) for i in inliers)
-        if len(inliers) > 0:
-            inlier_xyz = self.xyz[inliers]
-            effective_bounds = {
-                "x_min": float(inlier_xyz[:, 0].min()),
-                "x_max": float(inlier_xyz[:, 0].max()),
-                "y_min": float(inlier_xyz[:, 1].min()),
-                "y_max": float(inlier_xyz[:, 1].max()),
-                "z_min": float(inlier_xyz[:, 2].min()),
-                "z_max": float(inlier_xyz[:, 2].max()),
-            }
-        else:
-            effective_bounds = {}
         candidate = Candidate(
             candidate_id=candidate_id,
             mode=mode,
             source_point_ids=ids.tolist(),
             inlier_point_ids=inlier_set,
-            effective_point_ids=set(inlier_set),
-            effective_bounds=effective_bounds,
-            original_inlier_point_ids=set(inlier_set),
             model=model_record,
         )
         self.candidates.append(candidate)
         return candidate
 
-    def keep_only(self, candidate, ids):
-        ids = set(int(i) for i in ids).intersection(candidate.inlier_point_ids)
-        removed = candidate.inlier_point_ids.difference(ids)
-        candidate.kept_point_ids.update(ids)
-        candidate.removed_point_ids.update(removed)
-        candidate.deleted_point_ids.update(removed)
-        candidate.inlier_point_ids = set(ids)
-        candidate.effective_point_ids = set(ids)
-
-    def restore_original(self, candidate):
-        candidate.inlier_point_ids = set(candidate.original_inlier_point_ids)
-        candidate.effective_point_ids = set(candidate.original_inlier_point_ids)
-        candidate.kept_point_ids.clear()
-        candidate.removed_point_ids.clear()
-        candidate.deleted_point_ids.clear()
-
     def delete(self, candidate, ids):
-        ids = set(int(i) for i in ids).intersection(candidate.inlier_point_ids)
+        ids = set(int(i) for i in ids)
         candidate.deleted_point_ids.update(ids)
-        candidate.removed_point_ids.update(ids)
         candidate.inlier_point_ids.difference_update(ids)
-        candidate.effective_point_ids.difference_update(ids)
 
     def supplement(self, candidate, ids, tolerance):
         ids = np.asarray(sorted(set(int(i) for i in ids)), dtype=np.int64)
@@ -271,31 +233,6 @@ class CandidateStore:
         candidate.label_name = str(label_name).strip() or "unlabeled"
         candidate.label_id = int(label_id)
         candidate.instance_id = int(instance_id)
-
-    def set_effective_bounds(self, candidate, bounds):
-        if set(bounds) != {"x_min", "x_max", "y_min", "y_max", "z_min", "z_max"}:
-            raise ValueError("Effective bounds require x/y/z minimum and maximum values")
-        if any(float(bounds[key]) != float(bounds[key]) for key in bounds):
-            raise ValueError("Effective bounds contain invalid values")
-        for axis in ("x", "y", "z"):
-            if float(bounds[f"{axis}_min"]) > float(bounds[f"{axis}_max"]):
-                raise ValueError(f"Invalid {axis} effective bound")
-
-        ids = np.asarray(sorted(candidate.inlier_point_ids), dtype=np.int64)
-        if len(ids) == 0:
-            effective_ids = np.empty(0, dtype=np.int64)
-        else:
-            points = self.xyz[ids]
-            keep = (
-                (points[:, 0] >= bounds["x_min"]) & (points[:, 0] <= bounds["x_max"]) &
-                (points[:, 1] >= bounds["y_min"]) & (points[:, 1] <= bounds["y_max"]) &
-                (points[:, 2] >= bounds["z_min"]) & (points[:, 2] <= bounds["z_max"])
-            )
-            effective_ids = ids[keep]
-
-        candidate.effective_bounds = {key: float(value) for key, value in bounds.items()}
-        candidate.effective_point_ids = set(int(i) for i in effective_ids)
-        candidate.inlier_point_ids = set(int(i) for i in effective_ids)
 
     def confirm(self, candidate):
         candidate.status = "confirmed"
@@ -332,11 +269,6 @@ class CandidateStore:
                 "label_name": candidate.label_name,
                 "label_id": candidate.label_id,
                 "instance_id": candidate.instance_id,
-                "effective_bounds": candidate.effective_bounds,
-                "effective_point_ids": sorted(candidate.effective_point_ids),
-                "original_inlier_point_ids": sorted(candidate.original_inlier_point_ids),
-                "kept_point_ids": sorted(candidate.kept_point_ids),
-                "removed_point_ids": sorted(candidate.removed_point_ids),
             })
         manifest = {
             "scene_id": self.scene_id,

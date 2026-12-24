@@ -91,46 +91,6 @@ class AnnotationWindow(QMainWindow):
         self.z_max.setSingleStep(0.01)
         controls.addWidget(self.z_max)
 
-        controls.addWidget(QLabel("Effective X minimum / maximum (m)"))
-        effective_x_layout = QHBoxLayout()
-        self.effective_x_min = QDoubleSpinBox()
-        self.effective_x_min.setRange(-1_000_000.0, 1_000_000.0)
-        self.effective_x_min.setDecimals(4)
-        self.effective_x_max = QDoubleSpinBox()
-        self.effective_x_max.setRange(-1_000_000.0, 1_000_000.0)
-        self.effective_x_max.setDecimals(4)
-        effective_x_layout.addWidget(self.effective_x_min)
-        effective_x_layout.addWidget(self.effective_x_max)
-        controls.addLayout(effective_x_layout)
-
-        controls.addWidget(QLabel("Effective Y minimum / maximum (m)"))
-        effective_y_layout = QHBoxLayout()
-        self.effective_y_min = QDoubleSpinBox()
-        self.effective_y_min.setRange(-1_000_000.0, 1_000_000.0)
-        self.effective_y_min.setDecimals(4)
-        self.effective_y_max = QDoubleSpinBox()
-        self.effective_y_max.setRange(-1_000_000.0, 1_000_000.0)
-        self.effective_y_max.setDecimals(4)
-        effective_y_layout.addWidget(self.effective_y_min)
-        effective_y_layout.addWidget(self.effective_y_max)
-        controls.addLayout(effective_y_layout)
-
-        controls.addWidget(QLabel("Effective Z minimum / maximum (m)"))
-        effective_z_layout = QHBoxLayout()
-        self.effective_z_min = QDoubleSpinBox()
-        self.effective_z_min.setRange(-1_000_000.0, 1_000_000.0)
-        self.effective_z_min.setDecimals(4)
-        self.effective_z_max = QDoubleSpinBox()
-        self.effective_z_max.setRange(-1_000_000.0, 1_000_000.0)
-        self.effective_z_max.setDecimals(4)
-        effective_z_layout.addWidget(self.effective_z_min)
-        effective_z_layout.addWidget(self.effective_z_max)
-        controls.addLayout(effective_z_layout)
-
-        apply_bounds_button = QPushButton("Apply effective bounds")
-        apply_bounds_button.clicked.connect(self.apply_effective_bounds)
-        controls.addWidget(apply_bounds_button)
-
         controls.addWidget(QLabel("Label name"))
         self.label_name = QLineEdit("unlabeled")
         controls.addWidget(self.label_name)
@@ -153,7 +113,7 @@ class AnnotationWindow(QMainWindow):
 
         controls.addWidget(QLabel("Operation"))
         self.operation_box = QComboBox()
-        self.operation_box.addItems(["fit", "keep", "delete", "supplement", "restore"])
+        self.operation_box.addItems(["fit", "delete", "supplement"])
         self.operation_box.currentTextChanged.connect(self.change_operation)
         controls.addWidget(self.operation_box)
 
@@ -233,12 +193,6 @@ class AnnotationWindow(QMainWindow):
             z_high = float(np.max(xyz[:, 2]))
             self.z_min.setValue(z_low)
             self.z_max.setValue(z_high)
-            self.effective_x_min.setValue(float(np.min(xyz[:, 0])))
-            self.effective_x_max.setValue(float(np.max(xyz[:, 0])))
-            self.effective_y_min.setValue(float(np.min(xyz[:, 1])))
-            self.effective_y_max.setValue(float(np.max(xyz[:, 1])))
-            self.effective_z_min.setValue(z_low)
-            self.effective_z_max.setValue(z_high)
             scene_id = path.stem
             self.store = CandidateStore(scene_id, xyz)
             self.status_text.setText(
@@ -309,14 +263,6 @@ class AnnotationWindow(QMainWindow):
             self.current_candidate = None
         else:
             self.current_candidate = self.store.candidates[row]
-            bounds = self.current_candidate.effective_bounds
-            if bounds:
-                self.effective_x_min.setValue(float(bounds["x_min"]))
-                self.effective_x_max.setValue(float(bounds["x_max"]))
-                self.effective_y_min.setValue(float(bounds["y_min"]))
-                self.effective_y_max.setValue(float(bounds["y_max"]))
-                self.effective_z_min.setValue(float(bounds["z_min"]))
-                self.effective_z_max.setValue(float(bounds["z_max"]))
             self.label_name.setText(self.current_candidate.label_name)
             self.label_id.setValue(self.current_candidate.label_id)
             self.instance_id.setValue(self.current_candidate.instance_id)
@@ -518,18 +464,10 @@ class AnnotationWindow(QMainWindow):
                 )
                 self.candidates.addItem(item)
                 self.candidates.setCurrentRow(len(self.store.candidates) - 1)
-            elif self.operation == "keep":
-                if self.current_candidate is None:
-                    raise ValueError("Select a candidate to keep from")
-                self.store.keep_only(self.current_candidate, ids)
             elif self.operation == "delete":
                 if self.current_candidate is None:
                     raise ValueError("Select a candidate to delete from")
                 self.store.delete(self.current_candidate, ids)
-            elif self.operation == "restore":
-                if self.current_candidate is None:
-                    raise ValueError("Select a candidate to restore")
-                self.store.restore_original(self.current_candidate)
             elif self.operation == "supplement":
                 if self.current_candidate is None:
                     raise ValueError("Select a candidate to supplement")
@@ -567,28 +505,6 @@ class AnnotationWindow(QMainWindow):
         self.candidates.blockSignals(False)
         if 0 <= row < self.candidates.count():
             self.candidates.setCurrentRow(row)
-
-    def apply_effective_bounds(self):
-        if self.current_candidate is None:
-            QMessageBox.warning(self, "No candidate", "Select a candidate first")
-            return
-        bounds = {
-            "x_min": float(self.effective_x_min.value()),
-            "x_max": float(self.effective_x_max.value()),
-            "y_min": float(self.effective_y_min.value()),
-            "y_max": float(self.effective_y_max.value()),
-            "z_min": float(self.effective_z_min.value()),
-            "z_max": float(self.effective_z_max.value()),
-        }
-        try:
-            self.store.set_effective_bounds(self.current_candidate, bounds)
-            self.status_text.setText(
-                f"Effective bounds applied: {len(self.current_candidate.inlier_point_ids):,} points"
-            )
-            self.refresh_candidate_list()
-            self.draw()
-        except Exception as exc:
-            QMessageBox.warning(self, "Bounds failed", str(exc))
 
     def apply_candidate_label(self):
         if self.current_candidate is None:
