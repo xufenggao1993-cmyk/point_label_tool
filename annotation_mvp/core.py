@@ -7,6 +7,39 @@ from pathlib import Path
 import numpy as np
 
 
+def write_candidate_pcd(path, xyz, point_ids, label_id, instance_id):
+    xyz = np.asarray(xyz, dtype=np.float64)
+    point_ids = np.asarray(point_ids, dtype=np.int64)
+    if xyz.shape != (len(point_ids), 3):
+        raise ValueError("PCD XYZ and point ID lengths do not match")
+    if not np.isfinite(xyz).all():
+        raise ValueError("PCD contains NaN or infinite coordinates")
+
+    path = Path(path)
+    header = (
+        "# .PCD v0.7 - Point Cloud Data file format\n"
+        "VERSION 0.7\n"
+        "FIELDS x y z point_id label_id instance_id\n"
+        "SIZE 4 4 4 4 4 4\n"
+        "TYPE F F F I I I\n"
+        "COUNT 1 1 1 1 1 1\n"
+        f"WIDTH {len(point_ids)}\n"
+        "HEIGHT 1\n"
+        "VIEWPOINT 0 0 0 1 0 0 0\n"
+        f"POINTS {len(point_ids)}\n"
+        "DATA ascii\n"
+    )
+    rows = np.column_stack((
+        xyz,
+        point_ids,
+        np.full(len(point_ids), int(label_id), dtype=np.int64),
+        np.full(len(point_ids), int(instance_id), dtype=np.int64),
+    ))
+    with path.open("w", encoding="ascii", newline="\n") as stream:
+        stream.write(header)
+        np.savetxt(stream, rows, fmt=("%.10f", "%.10f", "%.10f", "%d", "%d", "%d"))
+
+
 def read_pcd(path):
     path = Path(path)
     header = {}
@@ -272,6 +305,26 @@ class CandidateStore:
     def confirm(self, candidate):
         candidate.status = "confirmed"
 
+    def remove_candidate(self, candidate):
+        if candidate not in self.candidates:
+            raise ValueError("Candidate is not in this store")
+        self.candidates.remove(candidate)
+
+    def save_candidate(self, candidate, output_dir):
+        if candidate not in self.candidates:
+            raise ValueError("Candidate is not in this store")
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        ids = np.asarray(sorted(candidate.inlier_point_ids), dtype=np.int64)
+        write_candidate_pcd(
+            output_dir / f"{candidate.candidate_id}.pcd",
+            self.xyz[ids],
+            ids,
+            candidate.label_id,
+            candidate.instance_id,
+        )
+        return len(ids)
+
     def save(self, output_dir):
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -279,14 +332,12 @@ class CandidateStore:
             if candidate.status != "confirmed":
                 continue
             ids = np.asarray(sorted(candidate.inlier_point_ids), dtype=np.int64)
-            np.savez_compressed(
-                output_dir / f"{candidate.candidate_id}.npz",
-                xyz=self.xyz[ids],
-                point_id=ids,
-                label_name=np.asarray([candidate.label_name], dtype="U128"),
-                label_id=np.full(len(ids), candidate.label_id, dtype=np.int32),
-                instance_id=np.full(len(ids), candidate.instance_id, dtype=np.int32),
-                candidate_status=np.asarray([candidate.status], dtype="U16"),
+            write_candidate_pcd(
+                output_dir / f"{candidate.candidate_id}.pcd",
+                self.xyz[ids],
+                ids,
+                candidate.label_id,
+                candidate.instance_id,
             )
 
         records = []

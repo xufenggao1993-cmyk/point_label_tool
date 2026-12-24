@@ -13,6 +13,41 @@ from core import (
 )
 
 
+def test_candidate_intersection_is_isolated_and_save_is_per_candidate():
+    import tempfile
+
+    xyz = np.arange(300, dtype=np.float64).reshape(100, 3)
+    store = CandidateStore("intersection_scene", xyz)
+    candidate_a = Candidate(
+        candidate_id="candidate_a",
+        mode="none",
+        inlier_point_ids={1, 2, 3, 4},
+    )
+    candidate_b = Candidate(
+        candidate_id="candidate_b",
+        mode="none",
+        inlier_point_ids={3, 4, 5, 6},
+    )
+    store.candidates.extend([candidate_a, candidate_b])
+
+    store.delete(candidate_a, np.array([3, 4]))
+    assert candidate_a.inlier_point_ids == {1, 2}
+    assert candidate_b.inlier_point_ids == {3, 4, 5, 6}
+
+    candidate_a.status = "confirmed"
+    with tempfile.TemporaryDirectory() as temp_dir:
+        count = store.save_candidate(candidate_a, temp_dir)
+        assert count == 2
+        pcd_path = __import__('pathlib').Path(temp_dir) / "candidate_a.pcd"
+        assert pcd_path.exists()
+        data = np.loadtxt(pcd_path, dtype=np.float64, skiprows=11, ndmin=2)
+        assert np.array_equal(data[:, 3].astype(np.int64), np.array([1, 2]))
+
+    store.remove_candidate(candidate_a)
+    assert store.candidates == [candidate_b]
+    assert candidate_b.inlier_point_ids == {3, 4, 5, 6}
+
+
 def test_none_fit_mode_keeps_selected_points():
     rng = np.random.default_rng(12)
     xyz = rng.normal(0.0, 1.0, size=(100, 3))
@@ -123,11 +158,11 @@ def test_candidate_edit_and_save():
     with tempfile.TemporaryDirectory() as temp_dir:
         manifest = store.save(temp_dir)
         assert manifest["confirmed_count"] == 1
-        files = list(Path(temp_dir).glob("*.npz"))
+        files = list(Path(temp_dir).glob("*.pcd"))
         assert len(files) == 1
-        data = np.load(files[0], allow_pickle=False)
-        assert np.all(data["label_id"] == 1)
-        assert np.all(data["instance_id"] == 7)
+        data = np.loadtxt(files[0], dtype=np.float64, skiprows=11, ndmin=2)
+        assert np.all(data[:, 4].astype(np.int64) == 1)
+        assert np.all(data[:, 5].astype(np.int64) == 7)
 
 
 if __name__ == "__main__":

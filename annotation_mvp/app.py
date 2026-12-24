@@ -17,6 +17,8 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QInputDialog,
+    QMenu,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -26,6 +28,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from PyQt5.QtCore import Qt
 
 try:
     from .core import CandidateStore, filter_candidate_render_ids, get_active_point_ids, read_pcd, read_xyz
@@ -45,6 +48,7 @@ class AnnotationWindow(QMainWindow):
         self.operation = "fit"
         self.current_candidate = None
         self.selector = None
+        self.pending_fit_mode = "none"
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -64,17 +68,12 @@ class AnnotationWindow(QMainWindow):
         self.projection_box.currentTextChanged.connect(self.change_projection)
         controls.addWidget(self.projection_box)
 
-        controls.addWidget(QLabel("Fit mode"))
-        self.mode_box = QComboBox()
-        self.mode_box.addItems(["none", "plane", "line"])
-        controls.addWidget(self.mode_box)
-
         controls.addWidget(QLabel("Tolerance (m)"))
         self.tolerance = QDoubleSpinBox()
         self.tolerance.setRange(0.001, 1.0)
         self.tolerance.setDecimals(4)
         self.tolerance.setSingleStep(0.005)
-        self.tolerance.setValue(0.02)
+        self.tolerance.setValue(0.10)
         controls.addWidget(self.tolerance)
 
         controls.addWidget(QLabel("Z minimum (m)"))
@@ -147,6 +146,8 @@ class AnnotationWindow(QMainWindow):
         controls.addWidget(QLabel("Candidates"))
         self.candidates = QListWidget()
         self.candidates.currentRowChanged.connect(self.select_candidate)
+        self.candidates.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.candidates.customContextMenuRequested.connect(self.show_candidate_context_menu)
         controls.addWidget(self.candidates, 1)
 
         confirm_button = QPushButton("Confirm selected candidate")
@@ -195,10 +196,8 @@ class AnnotationWindow(QMainWindow):
             else:
                 xyz = read_xyz(path)
             self.xyz = xyz
-            z_low = float(np.min(xyz[:, 2]))
-            z_high = float(np.max(xyz[:, 2]))
-            self.z_min.setValue(z_low)
-            self.z_max.setValue(z_high)
+            self.z_min.setValue(1.0)
+            self.z_max.setValue(99.0)
             scene_id = path.stem
             self.store = CandidateStore(scene_id, xyz)
             self.status_text.setText(
@@ -482,6 +481,17 @@ class AnnotationWindow(QMainWindow):
         self.status_text.setText(
             f"Selected {len(self.selected_ids):,} points in [{mode}]. Operation: {self.operation}"
         )
+        if self.operation == "fit" and len(self.selected_ids) > 0:
+            fit_mode, accepted = QInputDialog.getItem(
+                self,
+                "选择拟合模式",
+                "框选闭合后采用的模式：",
+                ["none", "plane", "line"],
+                0,
+                False,
+            )
+            if accepted:
+                self.pending_fit_mode = fit_mode
 
     def apply_operation(self):
         if self.xyz is None:
@@ -493,7 +503,7 @@ class AnnotationWindow(QMainWindow):
             if self.operation == "fit":
                 candidate = self.store.fit(
                     ids,
-                    mode=self.mode_box.currentText(),
+                    mode=self.pending_fit_mode,
                     tolerance=tolerance,
                 )
                 self.current_candidate = candidate
@@ -561,6 +571,60 @@ class AnnotationWindow(QMainWindow):
             f"instance={self.current_candidate.instance_id}"
         )
         self.refresh_candidate_list()
+
+    def show_candidate_context_menu(self, position):
+        item = self.candidates.itemAt(position)
+        if item is None:
+            return
+        row = self.candidates.row(item)
+        self.candidates.setCurrentRow(row)
+        menu = QMenu(self.candidates)
+        save_action = menu.addAction("保存候选点云")
+        delete_action = menu.addAction("删除候选")
+        action = menu.exec_(self.candidates.viewport().mapToGlobal(position))
+        if action == save_action:
+            self.save_selected_candidate()
+        elif action == delete_action:
+            self.delete_selected_candidate()
+
+    def delete_selected_candidate(self):
+        if self.current_candidate is None:
+            QMessageBox.warning(self, "No candidate", "Select a candidate first")
+            return
+        candidate_id = self.current_candidate.candidate_id
+        reply = QMessageBox.question(
+            self,
+            "Delete candidate",
+            f"Delete {candidate_id} only?",
+        )
+        if reply != QMessageBox.Yes:
+            return
+        try:
+            self.store.remove_candidate(self.current_candidate)
+            self.current_candidate = None
+            self.selected_ids = np.empty(0, dtype=np.int64)
+            self.refresh_candidate_list()
+            self.draw()
+            self.status_text.setText(f"Deleted candidate {candidate_id}")
+        except Exception as exc:
+            QMessageBox.warning(self, "Delete failed", str(exc))
+
+    def save_selected_candidate(self):
+        if self.current_candidate is None:
+            QMessageBox.warning(self, "No candidate", "Select a candidate first")
+            return
+        directory = QFileDialog.getExistingDirectory(self, "Save candidate directory")
+        if not directory:
+            return
+        try:
+            count = self.store.save_candidate(self.current_candidate, directory)
+            QMessageBox.information(
+                self,
+                "Saved",
+                f"Saved {count:,} points to {directory}",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Save failed", str(exc))
 
     def confirm_candidate(self):
         if self.current_candidate is None:
