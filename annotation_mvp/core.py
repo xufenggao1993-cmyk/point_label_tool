@@ -46,6 +46,32 @@ def plane_residual(xyz, model):
     return np.abs((xyz - point) @ normal)
 
 
+def get_active_point_ids(point_count, candidate, mode):
+    all_ids = np.arange(point_count, dtype=np.int64)
+    if candidate is None or mode == "完整显示":
+        return all_ids
+
+    candidate_ids = np.asarray(sorted(candidate.inlier_point_ids), dtype=np.int64)
+    if mode == "仅显示筛选点":
+        return candidate_ids
+    if mode == "排除筛选点":
+        return all_ids[~np.isin(all_ids, candidate_ids)]
+    raise ValueError(f"Unknown candidate operation mode: {mode}")
+
+
+def filter_candidate_render_ids(render_ids, candidate, mode):
+    render_ids = np.asarray(render_ids, dtype=np.int64)
+    if candidate is None or mode == "完整显示":
+        return render_ids
+
+    candidate_ids = np.asarray(sorted(candidate.inlier_point_ids), dtype=np.int64)
+    if mode == "仅显示筛选点":
+        return render_ids[np.isin(render_ids, candidate_ids)]
+    if mode == "排除筛选点":
+        return render_ids[~np.isin(render_ids, candidate_ids)]
+    raise ValueError(f"Unknown candidate display mode: {mode}")
+
+
 def line_residual(xyz, model):
     point, direction = model
     delta = xyz - point
@@ -171,7 +197,16 @@ class CandidateStore:
         if candidate_id is None:
             candidate_id = f"{mode}_{len(self.candidates) + 1:03d}"
 
-        if mode == "plane":
+        if mode == "none":
+            inliers = ids
+            model_record = {
+                "point": None,
+                "normal": None,
+                "direction": None,
+                "tolerance": float(tolerance),
+                "fit_applied": False,
+            }
+        elif mode == "plane":
             model, inliers = fit_plane_ransac(self.xyz, ids, tolerance=tolerance)
             point, normal = model
             if len(inliers) == 0:

@@ -3,7 +3,67 @@ from pathlib import Path
 
 import numpy as np
 
-from core import CandidateStore, fit_line_ransac, fit_plane_ransac
+from core import (
+    Candidate,
+    CandidateStore,
+    filter_candidate_render_ids,
+    get_active_point_ids,
+    fit_line_ransac,
+    fit_plane_ransac,
+)
+
+
+def test_none_fit_mode_keeps_selected_points():
+    rng = np.random.default_rng(12)
+    xyz = rng.normal(0.0, 1.0, size=(100, 3))
+    store = CandidateStore("none_scene", xyz)
+    ids = np.arange(10, 30)
+    candidate = store.fit(ids, "none", tolerance=0.02)
+    assert candidate.mode == "none"
+    assert candidate.inlier_point_ids == set(ids.tolist())
+    assert candidate.model["fit_applied"] is False
+    assert candidate.model["point"] is None
+
+
+def test_candidate_operation_modes():
+    candidate = Candidate(
+        candidate_id="plane_001",
+        mode="plane",
+        inlier_point_ids={1, 3, 5},
+    )
+    assert np.array_equal(
+        get_active_point_ids(8, candidate, "完整显示"),
+        np.arange(8),
+    )
+    assert np.array_equal(
+        get_active_point_ids(8, candidate, "仅显示筛选点"),
+        np.array([1, 3, 5]),
+    )
+    assert np.array_equal(
+        get_active_point_ids(8, candidate, "排除筛选点"),
+        np.array([0, 2, 4, 6, 7]),
+    )
+
+
+def test_candidate_display_modes():
+    candidate = Candidate(
+        candidate_id="plane_001",
+        mode="plane",
+        inlier_point_ids={1, 3, 5},
+    )
+    render_ids = np.arange(8)
+    assert np.array_equal(
+        filter_candidate_render_ids(render_ids, candidate, "仅显示筛选点"),
+        np.array([1, 3, 5]),
+    )
+    assert np.array_equal(
+        filter_candidate_render_ids(render_ids, candidate, "排除筛选点"),
+        np.array([0, 2, 4, 6, 7]),
+    )
+    assert np.array_equal(
+        filter_candidate_render_ids(render_ids, candidate, "完整显示"),
+        render_ids,
+    )
 
 
 def test_plane_fit():

@@ -28,9 +28,9 @@ from PyQt5.QtWidgets import (
 )
 
 try:
-    from .core import CandidateStore, read_pcd, read_xyz
+    from .core import CandidateStore, filter_candidate_render_ids, get_active_point_ids, read_pcd, read_xyz
 except ImportError:
-    from core import CandidateStore, read_pcd, read_xyz
+    from core import CandidateStore, filter_candidate_render_ids, get_active_point_ids, read_pcd, read_xyz
 
 
 class AnnotationWindow(QMainWindow):
@@ -66,7 +66,7 @@ class AnnotationWindow(QMainWindow):
 
         controls.addWidget(QLabel("Fit mode"))
         self.mode_box = QComboBox()
-        self.mode_box.addItems(["plane", "line"])
+        self.mode_box.addItems(["none", "plane", "line"])
         controls.addWidget(self.mode_box)
 
         controls.addWidget(QLabel("Tolerance (m)"))
@@ -137,6 +137,12 @@ class AnnotationWindow(QMainWindow):
         cancel_button = QPushButton("Cancel polygon / clear selection")
         cancel_button.clicked.connect(self.clear_selection)
         controls.addWidget(cancel_button)
+
+        controls.addWidget(QLabel("Candidate display"))
+        self.display_mode = QComboBox()
+        self.display_mode.addItems(["完整显示", "仅显示筛选点", "排除筛选点"])
+        self.display_mode.currentTextChanged.connect(self.change_display_mode)
+        controls.addWidget(self.display_mode)
 
         controls.addWidget(QLabel("Candidates"))
         self.candidates = QListWidget()
@@ -258,6 +264,19 @@ class AnnotationWindow(QMainWindow):
                 "Polygon mode active: left-click vertices, Enter confirms, Esc cancels"
             )
 
+    def change_display_mode(self, _text):
+        self.clear_selection()
+        self.draw()
+
+    def get_active_operation_ids(self):
+        mode = str(self.display_mode.currentText())
+        all_active_ids = get_active_point_ids(
+            len(self.xyz),
+            self.current_candidate,
+            mode,
+        )
+        return all_active_ids
+
     def select_candidate(self, row):
         if row < 0 or not self.store:
             self.current_candidate = None
@@ -316,6 +335,17 @@ class AnnotationWindow(QMainWindow):
             self.status_text.setText("Polygon selection cleared")
         self.canvas.draw_idle()
 
+    def get_display_render_ids(self, render_ids):
+        mode = str(self.display_mode.currentText())
+        if mode == "完整显示" or self.current_candidate is None:
+            return render_ids
+
+        return filter_candidate_render_ids(
+            render_ids,
+            self.current_candidate,
+            mode,
+        )
+
     def draw(self):
         if self.figure is None:
             return
@@ -330,6 +360,7 @@ class AnnotationWindow(QMainWindow):
         render_limit = 40_000
         step = max(1, len(self.xyz) // render_limit)
         render_ids = np.arange(0, len(self.xyz), step, dtype=np.int64)
+        render_ids = self.get_display_render_ids(render_ids)
 
         if str(self.projection).strip().lower() == "3d":
             ax = self.figure.add_subplot(111, projection="3d")
@@ -359,6 +390,8 @@ class AnnotationWindow(QMainWindow):
                 if not candidate.inlier_point_ids:
                     continue
                 inlier_ids = np.asarray(sorted(candidate.inlier_point_ids), dtype=np.int64)
+                if candidate.mode == "none":
+                    continue
                 if candidate.mode == "plane":
                     point = np.asarray(candidate.model["point"], dtype=np.float64)
                     normal = np.asarray(candidate.model["normal"], dtype=np.float64)
@@ -439,9 +472,15 @@ class AnnotationWindow(QMainWindow):
         z_low = float(self.z_min.value())
         z_high = float(self.z_max.value())
         in_z_range = (self.xyz[:, 2] >= z_low) & (self.xyz[:, 2] <= z_high)
-        self.selected_ids = np.flatnonzero(in_polygon & in_z_range)
+        polygon_ids = np.flatnonzero(in_polygon & in_z_range)
+        active_ids = self.get_active_operation_ids()
+        self.selected_ids = np.asarray(
+            sorted(set(int(i) for i in polygon_ids).intersection(active_ids.tolist())),
+            dtype=np.int64,
+        )
+        mode = str(self.display_mode.currentText())
         self.status_text.setText(
-            f"Selected {len(self.selected_ids):,} points. Operation: {self.operation}"
+            f"Selected {len(self.selected_ids):,} points in [{mode}]. Operation: {self.operation}"
         )
 
     def apply_operation(self):
